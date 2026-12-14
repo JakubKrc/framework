@@ -735,6 +735,124 @@ class Model extends Core implements Interfaces\ModelInterface
   }
 
   /**
+   * Renders HTML preview of a record, e.g. for a body of an email. Inline styles are used, so that the HTML
+   * looks the same in email clients. The preview contains:
+   *   - a button "Open record" linking to the record (see getRecordDetailUrl()),
+   *   - a table of fields of the record with titles of columns, values of lookups instead of IDs,
+   *     labels of enum values, ✔ / ✘ for booleans and units of columns (e.g. €).
+   * The ID, related records, internal values (`_LOOKUP`, ...), passwords and empty values are left out.
+   * The record is loaded with values of lookups (`_LOOKUP[id_*]`) and virtual columns. IDs are not encrypted
+   * and permissions are not checked.
+   *
+   * Columns in $highlightedColumns are rendered first, in a highlighted table (background, border and bigger values).
+   * Override this method to render a custom preview, e.g. to highlight the most important fields:
+   *   return parent::renderRecordHtmlPreview($id, $highlightedColumns ?: ['id_customer', 'price']);
+   *
+   * @param int $id ID of the record.
+   * @param array $highlightedColumns Names of columns to highlight, in this order.
+   *
+   * @return string Empty string if the record does not exist.
+   */
+  public function renderRecordHtmlPreview(int $id, array $highlightedColumns = []): string
+  {
+    if ($id <= 0) return '';
+
+    $record = $this->record->prepareReadQuery()->where($this->table . '.id', $id)->first()?->toArray();
+    if (!is_array($record) || empty($record)) return '';
+
+    $html = '';
+
+    // button "Open record"
+    $recordUrl = $this->getRecordDetailUrl($record);
+    if ($recordUrl != '') {
+      $recordUrl = $this->env()->projectUrl . '/' . $recordUrl;
+      $html .= '<p style="margin:0 0 12px 0;"><a href="' . htmlspecialchars($recordUrl) . '" style="display:inline-block;padding:8px 16px;'
+        . 'background:#2563eb;color:#ffffff;text-decoration:none;border-radius:4px;font-weight:bold;">'
+        . htmlspecialchars($this->translate('Open record')) . '</a></p>';
+    }
+
+    // tables of fields: highlighted columns first, then all other columns
+    $columns = $this->getColumns();
+    $tables = [
+      ['columnNames' => $highlightedColumns, 'highlighted' => true],
+      ['columnNames' => array_diff(array_keys($columns), $highlightedColumns), 'highlighted' => false],
+    ];
+
+    foreach ($tables as $table) {
+      $highlighted = $table['highlighted'];
+
+      $rows = '';
+      foreach ($table['columnNames'] as $columnName) {
+        $columnName = (string) $columnName;
+        if ($columnName == 'id' || str_starts_with($columnName, '_') || !array_key_exists($columnName, $record)) continue;
+
+        $column = $columns[$columnName] ?? null;
+        if ($column instanceof Db\Column\PrimaryKey || $column instanceof Db\Column\Password) continue;
+
+        $valueHtml = $this->renderRecordValueHtmlPreview($columnName, $record);
+        if ($valueHtml === null) continue;
+
+        $rows .= '<tr style="border-bottom:1px solid ' . ($highlighted ? '#bfdbfe' : '#ddd') . ';">'
+          . '<td style="color:#666;vertical-align:top;">' . htmlspecialchars($column ? $column->getTitle() : $columnName) . '</td>'
+          . '<td style="vertical-align:top;' . ($highlighted ? 'font-size:15px;font-weight:bold;' : '') . '">' . $valueHtml . '</td>'
+          . '</tr>';
+      }
+
+      if ($rows != '') {
+        $html .= '<table cellpadding="6" style="border-collapse:collapse;font-size:13px;'
+          . ($highlighted ? 'margin:0 0 12px 0;background:#eff6ff;border-left:4px solid #2563eb;' : '')
+          . '">' . $rows . '</table>';
+      }
+    }
+
+    return $html;
+  }
+
+  /**
+   * Returns HTML of the value of a column of the record (escaped), or null if the value is empty or it is a relation.
+   * Without the column, only `id_*` fields are treated as lookups.
+   *
+   * @param string $columnName
+   * @param array $record Record loaded by renderRecordHtmlPreview().
+   *
+   * @return null|string
+   */
+  public function renderRecordValueHtmlPreview(string $columnName, array $record): null|string
+  {
+    $column = $this->getColumns()[$columnName] ?? null;
+    $value = $record[$columnName] ?? null;
+
+    if ($column instanceof Db\Column\Boolean) {
+      return (bool) $value
+        ? '<span style="color:#16a34a;">&#10004;</span>'
+        : '<span style="color:#dc2626;">&#10008;</span>';
+    }
+
+    // related records are not shown
+    if (is_array($value) && !($column instanceof Db\Column\Json)) return null;
+
+    if ($value === null || $value === '') return null;
+
+    $isLookup = $column ? $column instanceof Db\Column\Lookup : str_starts_with($columnName, 'id_');
+    if ($isLookup) {
+      if ((int) $value <= 0) return null;
+      $lookup = trim((string) ($record['_LOOKUP[' . $columnName . ']'] ?? ''));
+      return htmlspecialchars($lookup != '' ? $lookup : '#' . $value);
+    }
+
+    // label of an enum value, loaded with the record or from the column
+    $enum = trim((string) ($record['_ENUM[' . $columnName . ']'] ?? ''));
+    if ($enum == '' && $column && !is_array($value)) $enum = trim((string) ($column->getEnumValues()[$value] ?? ''));
+    if ($enum != '') return htmlspecialchars($enum);
+
+    if (is_array($value)) $value = json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+    $unit = $column ? trim($column->getUnit()) : '';
+
+    return nl2br(htmlspecialchars((string) $value . ($unit != '' ? ' ' . $unit : '')));
+  }
+
+  /**
    * Returns maxReadLevel value used in loadTableData() method.
    * By default is set to 0 to save bandwidth when loading data.
    * Override this method in your model if you need to load more details.
