@@ -449,7 +449,9 @@ class App extends Core implements Interfaces\AppInterface
 
     $mPermission = $this->getModel(\Hubleto\App\Community\Settings\Models\Permission::class);
 
-    foreach ($permissions as $permission) {
+    // existing permissions are skipped, so that the app can be installed repeatedly (e.g. with forceInstall)
+    foreach (array_unique($permissions) as $permission) {
+      if ($mPermission->record->where('permission', $permission)->count() > 0) continue;
       $mPermission->record->recordCreate([
         "permission" => $permission
       ]);

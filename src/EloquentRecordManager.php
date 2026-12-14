@@ -259,6 +259,10 @@ class EloquentRecordManager extends \Illuminate\Database\Eloquent\Model implemen
     string $view = ''
   ): array
   {
+    if ($view == 'tree') {
+      return $this->loadTableDataAsTree($fulltextSearch, $columnSearch, $orderBy);
+    }
+
     $this->maxReadLevel = $this->model->getMaxReadLevelForLoadTableData();
     $includeRelations = $this->model->getRelationsIncludedInLoadTableData();
 
@@ -275,18 +279,143 @@ class EloquentRecordManager extends \Illuminate\Database\Eloquent\Model implemen
 
     $tableData['records'] = $this->model->onAfterLoadRecords($tableData['records']);
 
-    if ($view == 'tree') {
-      $query = $this->prepareReadQuery();
+    if ($view == 'tree-list') {
+      // title-only tree, built from the same filters as the table (without pagination)
+      $query = $this->prepareReadQuery(null, 0, $includeRelations);
+      $query = $this->addUrlFiltersToQuery($query);
       $allRecords = $query->get()->toArray();
       $tableData['tree'] = $this->model->convertRecordsToTree($allRecords);
-      
     }
 
     return $tableData;
   }
 
   /**
+   * Loads records for the tree view of a table (Table with view='tree'), see Model::describeTree().
+   *
+   * Lazy trees (Description\Tree::$lazy) load only children of one node: the roots, or the children of the node
+   * given in the URL param treeParentId. The whole tree is loaded when the tree is not lazy, when the URL param
+   * treeExpandAll is set, or when searching: then the matching records and all their ancestors are returned.
+   * Each record gets _TREE_ID_PARENT and _TREE_CHILDREN_COUNT. Filters of the table (URL params) are applied.
+   *
+   * @param string $fulltextSearch
+   * @param array $columnSearch
+   * @param array $orderBy
+   *
+   * @return array [ 'records' => [...], 'treeMode' => 'lazy'|'full', 'treeParentId' => int, 'treeParentColumn' => string, 'treeSearch' => bool ]
+   */
+  public function loadTableDataAsTree(string $fulltextSearch = '', array $columnSearch = [], array $orderBy = []): array
+  {
+    $router = \Hubleto\Framework\Loader::getGlobalApp()->router();
+
+    $tree = $this->model->describeTree();
+    $parentColumn = $tree->parentColumn;
+    $pathColumn = $tree->pathColumn;
+    $treeParentId = $router->urlParamAsInteger('treeParentId');
+    $expandAll = $router->urlParamAsBool('treeExpandAll');
+    $searching = trim($fulltextSearch) != '' || count(array_filter($columnSearch, fn($v) => $v !== '' && $v !== null && $v !== [])) > 0;
+
+    if (!empty($tree->orderBy)) $orderBy = $tree->orderBy;
+
+    $this->maxReadLevel = $this->model->getMaxReadLevelForLoadTableData();
+    $includeRelations = $this->model->getRelationsIncludedInLoadTableData();
+
+    $baseQuery = function () use ($includeRelations) {
+      return $this->addUrlFiltersToQuery($this->prepareReadQuery(null, 0, $includeRelations));
+    };
+
+    $query = $baseQuery();
+    $query = $this->addFulltextSearchToQuery($query, $fulltextSearch);
+    $query = $this->addColumnSearchToQuery($query, $columnSearch);
+    $query = $this->addOrderByToQuery($query, $orderBy);
+
+    $loadFullTree = $searching || $expandAll || !$tree->lazy;
+
+    if (!$loadFullTree) {
+      if ($treeParentId > 0) {
+        $query = $query->where($this->table . '.' . $parentColumn, $treeParentId);
+      } else {
+        $query = $query->where(function ($q) use ($parentColumn) {
+          $q->whereNull($this->table . '.' . $parentColumn)->orWhere($this->table . '.' . $parentColumn, 0);
+        });
+      }
+    }
+
+    $records = $this->recordReadMany($query->limit($tree->maxNodes), 0, 0)['records'] ?? [];
+    $records = array_values(array_filter($records, fn($r) => isset($r['id']))); // skip records without read permission
+
+    if ($searching) {
+      // add ancestors of the matching records, so that the matches can be shown in the tree
+      $loadedIds = [];
+      foreach ($records as $key => $record) {
+        $loadedIds[(int) ($record['id'] ?? 0)] = true;
+        $records[$key]['_TREE_MATCH'] = true;
+      }
+
+      $missingIds = [];
+      foreach ($records as $record) {
+        if ($pathColumn != '' && !empty($record[$pathColumn])) {
+          foreach (explode('/', trim((string) $record[$pathColumn], '/')) as $idAncestor) {
+            if ((int) $idAncestor > 0 && !isset($loadedIds[(int) $idAncestor])) $missingIds[(int) $idAncestor] = true;
+          }
+        }
+        $idParent = (int) ($record[$parentColumn] ?? 0);
+        if ($idParent > 0 && !isset($loadedIds[$idParent])) $missingIds[$idParent] = true;
+      }
+
+      while (count($missingIds) > 0 && count($records) < $tree->maxNodes) {
+        $ancestors = $this->recordReadMany(
+          $this->addOrderByToQuery($baseQuery()->whereIn($this->table . '.id', array_keys($missingIds)), $orderBy),
+          0, 0
+        )['records'] ?? [];
+
+        $missingIds = [];
+        if (count($ancestors) == 0) break;
+        foreach ($ancestors as $ancestor) {
+          $idAncestor = (int) ($ancestor['id'] ?? 0);
+          if ($idAncestor <= 0 || isset($loadedIds[$idAncestor])) continue;
+          $loadedIds[$idAncestor] = true;
+          $records[] = $ancestor;
+          $idParent = (int) ($ancestor[$parentColumn] ?? 0);
+          if ($idParent > 0 && !isset($loadedIds[$idParent])) $missingIds[$idParent] = true;
+        }
+      }
+    }
+
+    // number of children of each node (only children matching the filters of the table)
+    $ids = array_values(array_filter(array_map(fn($r) => (int) ($r['id'] ?? 0), $records)));
+    $childrenCount = [];
+    if (count($ids) > 0) {
+      foreach ($baseQuery()->whereIn($this->table . '.' . $parentColumn, $ids)->pluck($this->table . '.' . $parentColumn) as $idParent) {
+        $childrenCount[(int) $idParent] = ($childrenCount[(int) $idParent] ?? 0) + 1;
+      }
+    }
+
+    foreach ($records as $key => $record) {
+      $record = $this->model->onAfterLoadRecord($record);
+      $record['_TREE_ID_PARENT'] = (int) ($record[$parentColumn] ?? 0);
+      $record['_TREE_CHILDREN_COUNT'] = $childrenCount[(int) ($record['id'] ?? 0)] ?? 0;
+      $records[$key] = $record;
+    }
+
+    $records = $this->model->onAfterLoadRecords($records);
+    if (method_exists($this->model, 'onAfterLoadTreeRecords')) {
+      $records = $this->model->onAfterLoadTreeRecords($records);
+    }
+
+    return [
+      'records' => array_values($records),
+      'treeMode' => $loadFullTree ? 'full' : 'lazy',
+      'treeParentId' => $loadFullTree ? 0 : $treeParentId,
+      'treeParentColumn' => $parentColumn,
+      'treeSearch' => $searching,
+      'treeDefaultExpandedLevels' => $tree->defaultExpandedLevels,
+    ];
+  }
+
+  /**
    * Calls recordReadMany() to loads records to be displayed in tree.
+   * Used by Tree.tsx component
    *
    * @param string $fulltextSearch
    * @param array $orderBy

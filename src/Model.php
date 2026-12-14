@@ -613,21 +613,38 @@ class Model extends Core implements Interfaces\ModelInterface
    */
   public function convertRecordsToTree(array $records, int $idParent = 0, int $level = 0): array
   {
+    $treeDescription = $this->describeTree();
+    $parentColumn = $treeDescription->parentColumn;
+    $titleColumn = $treeDescription->titleColumn;
+
     $tree = [];
     foreach ($records as $record) {
       $recordId = (int) $record['id'];
-      $recordIdParent = (int) $record['id_parent'];
+      $recordIdParent = (int) ($record[$parentColumn] ?? 0);
       if ($recordIdParent == $idParent) {
         $tree[] = [
           'level' => $level,
           'id' => $recordId,
           'idParent' => $recordIdParent,
-          'title' => $record['_LOOKUP'],
+          'title' => $titleColumn != '' ? ($record[$titleColumn] ?? '') : ($record['_LOOKUP'] ?? ''),
           'CHILDREN' => $this->convertRecordsToTree($records, $recordId, $level + 1),
         ];
       }
     }
     return $tree;
+  }
+
+  /**
+   * Called after records of the tree view (Table with view='tree') are loaded. Override it to add values
+   * computed over descendants of each node (e.g. sums of balances), see Description\Tree::$pathColumn.
+   *
+   * @param array $records Records with _TREE_ID_PARENT and _TREE_CHILDREN_COUNT.
+   *
+   * @return array
+   */
+  public function onAfterLoadTreeRecords(array $records): array
+  {
+    return $records;
   }
 
   /**
