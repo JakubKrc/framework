@@ -744,16 +744,13 @@ class Model extends Core implements Interfaces\ModelInterface
    * The record is loaded with values of lookups (`_LOOKUP[id_*]`) and virtual columns. IDs are not encrypted
    * and permissions are not checked.
    *
-   * Columns in $highlightedColumns are rendered first, in a highlighted table (background, border and bigger values).
-   * Override this method to render a custom preview, e.g. to highlight the most important fields:
-   *   return parent::renderRecordHtmlPreview($id, $highlightedColumns ?: ['id_customer', 'price']);
+   * Override this method to render a custom preview, e.g. to highlight the most important fields.
    *
    * @param int $id ID of the record.
-   * @param array $highlightedColumns Names of columns to highlight, in this order.
    *
    * @return string Empty string if the record does not exist.
    */
-  public function renderRecordHtmlPreview(int $id, array $highlightedColumns = []): string
+  public function renderRecordHtmlPreview(int $id): string
   {
     if ($id <= 0) return '';
 
@@ -771,38 +768,24 @@ class Model extends Core implements Interfaces\ModelInterface
         . htmlspecialchars($this->translate('Open record')) . '</a></p>';
     }
 
-    // tables of fields: highlighted columns first, then all other columns
-    $columns = $this->getColumns();
-    $tables = [
-      ['columnNames' => $highlightedColumns, 'highlighted' => true],
-      ['columnNames' => array_diff(array_keys($columns), $highlightedColumns), 'highlighted' => false],
-    ];
+    // table of fields
+    $rows = '';
+    foreach ($this->getColumns() as $columnName => $column) {
+      $columnName = (string) $columnName;
+      if ($columnName == 'id' || str_starts_with($columnName, '_') || !array_key_exists($columnName, $record)) continue;
+      if ($column instanceof Db\Column\PrimaryKey || $column instanceof Db\Column\Password) continue;
 
-    foreach ($tables as $table) {
-      $highlighted = $table['highlighted'];
+      $valueHtml = $this->renderRecordValueHtmlPreview($columnName, $record);
+      if ($valueHtml === null) continue;
 
-      $rows = '';
-      foreach ($table['columnNames'] as $columnName) {
-        $columnName = (string) $columnName;
-        if ($columnName == 'id' || str_starts_with($columnName, '_') || !array_key_exists($columnName, $record)) continue;
+      $rows .= '<tr style="border-bottom:1px solid #ddd;">'
+        . '<td style="color:#666;vertical-align:top;">' . htmlspecialchars($column->getTitle()) . '</td>'
+        . '<td style="vertical-align:top;">' . $valueHtml . '</td>'
+        . '</tr>';
+    }
 
-        $column = $columns[$columnName] ?? null;
-        if ($column instanceof Db\Column\PrimaryKey || $column instanceof Db\Column\Password) continue;
-
-        $valueHtml = $this->renderRecordValueHtmlPreview($columnName, $record);
-        if ($valueHtml === null) continue;
-
-        $rows .= '<tr style="border-bottom:1px solid ' . ($highlighted ? '#bfdbfe' : '#ddd') . ';">'
-          . '<td style="color:#666;vertical-align:top;">' . htmlspecialchars($column ? $column->getTitle() : $columnName) . '</td>'
-          . '<td style="vertical-align:top;' . ($highlighted ? 'font-size:15px;font-weight:bold;' : '') . '">' . $valueHtml . '</td>'
-          . '</tr>';
-      }
-
-      if ($rows != '') {
-        $html .= '<table cellpadding="6" style="border-collapse:collapse;font-size:13px;'
-          . ($highlighted ? 'margin:0 0 12px 0;background:#eff6ff;border-left:4px solid #2563eb;' : '')
-          . '">' . $rows . '</table>';
-      }
+    if ($rows != '') {
+      $html .= '<table cellpadding="6" style="border-collapse:collapse;font-size:13px;">' . $rows . '</table>';
     }
 
     return $html;
