@@ -135,10 +135,7 @@ class PermissionsManager extends Core implements PermissionsManagerInterface
       if (count($userRoles) == 0) $userRoles = $this->authProvider()->getUserRoles();
       if ($userType == 0) $userType = $this->authProvider()->getUserType();
 
-      $granted = false;
-
-      if (count(array_intersect($this->administratorRoles, $userRoles)) > 0) $granted = true;
-      if (in_array($userType, $this->administratorTypes)) $granted = true;
+      $granted = $this->isAdministrator($userRoles, $userType);
 
       // check if the premission is granted for one of the roles of the user
       if (!$granted) {
@@ -186,8 +183,7 @@ class PermissionsManager extends Core implements PermissionsManagerInterface
     if (
       $this->grantAllPermissions
       || $app->permittedForAllUsers
-      || in_array($userType, $this->administratorTypes)
-      || count(array_intersect($this->administratorRoles, $userRoles)) > 0
+      || $this->isAdministrator($userRoles, $userType)
     ) {
       return true;
     }
@@ -196,5 +192,49 @@ class PermissionsManager extends Core implements PermissionsManagerInterface
     $userApps = @json_decode($user['apps'], true);
 
     return is_array($userApps) && in_array($app->namespace, $userApps);
+  }
+
+  /**
+   * Returns TRUE if a user with the given roles and type is an administrator:
+   * the user type is one of the administrator types or one of the roles is an administrator role.
+   *
+   * @param array<int> $userRoles IDs of the roles of the user.
+   * @param int $userType Type of the user.
+   *
+   * @return bool
+   */
+  public function isAdministrator(array $userRoles, int $userType): bool
+  {
+    return
+      in_array($userType, $this->administratorTypes)
+      || count(array_intersect($this->administratorRoles, $userRoles)) > 0
+    ;
+  }
+
+  /**
+   * Returns TRUE if the active user (the user acted as, if acting is active) is an administrator.
+   *
+   * @return bool
+   */
+  public function isActiveUserAdministrator(): bool
+  {
+    return $this->isAdministrator(
+      $this->authProvider()->getUserRoles(),
+      $this->authProvider()->getUserType()
+    );
+  }
+
+  /**
+   * Throws an exception if the active user is not an administrator.
+   *
+   * @throws NotEnoughPermissionsException
+   *
+   * @return void
+   */
+  public function throwIfNotAdministrator(): void
+  {
+    if (!$this->isActiveUserAdministrator()) {
+      throw new NotEnoughPermissionsException('Only administrators are allowed to do this.');
+    }
   }
 }

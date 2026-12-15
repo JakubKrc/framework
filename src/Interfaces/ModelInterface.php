@@ -38,6 +38,7 @@ interface ModelInterface
   public function indexNames(): array;
   public function migrations(): array;
   public function getPermissions(array $record): array;
+  public function throwIfModelAppNotPermitted(): void;
   public function getSqlEngine(): string;
 
   //////////////////////////////////////////////////////////////////

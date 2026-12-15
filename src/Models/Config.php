@@ -8,6 +8,7 @@ class Config extends Model
 {
 
   public string $table = 'config';
+  public bool $readonlyWhileUserActingIsActive = true;
   public string $recordManagerClass = RecordManagers\Config::class;
 
   public function describeColumns(): array

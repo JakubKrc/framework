@@ -50,6 +50,13 @@ class Model extends Core implements Interfaces\ModelInterface
    */
   public bool $isJunctionTable = FALSE;
 
+  /**
+   * If TRUE, records of this model can not be created, updated or deleted while AuthProvider::isActingAs() is TRUE
+   * (e.g. during API calls made on behalf of a user). Use it for models that control security or configuration.
+   * Enforced by \Hubleto\Framework\Db\EloquentBuilder.
+   */
+  public bool $readonlyWhileUserActingIsActive = false;
+
   public string $sqlEngine = 'InnoDB';
 
   public string $table = '';
@@ -402,6 +409,34 @@ class Model extends Core implements Interfaces\ModelInterface
   public function indexNames(): array
   {
     return array_keys($this->indexNames());
+  }
+
+  /**
+   * Throws an exception if the active user may not write records of this model: the app of the model
+   * (the namespace before `\Models\`) must be enabled and permitted for the user. Models that do not belong
+   * to any enabled app (e.g. models of the framework) may be written only by administrators.
+   * Used by the generic Record controllers, which get the model class from the request.
+   *
+   * @throws \Hubleto\Framework\Exceptions\NotEnoughPermissionsException
+   *
+   * @return void
+   */
+  public function throwIfModelAppNotPermitted(): void
+  {
+    preg_match('/^(.*?)\\\\Models\\\\/', get_class($this), $m);
+    $app = $this->appManager()->getApp($m[1] ?? '');
+
+    if ($app === null) {
+      $permitted = $this->permissionsManager()->isActiveUserAdministrator();
+    } else {
+      $permitted = $this->permissionsManager()->isAppPermittedForActiveUser($app);
+    }
+
+    if (!$permitted) {
+      throw new \Hubleto\Framework\Exceptions\NotEnoughPermissionsException(
+        'Not enough permissions to change records of ' . get_class($this) . '.'
+      );
+    }
   }
 
   /**

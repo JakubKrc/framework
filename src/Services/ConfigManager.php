@@ -252,6 +252,8 @@ class ConfigManager extends Core implements ConfigManagerInterface
    */
   public function save(string $path, string $value): void
   {
+    $this->throwIfWriteNotAllowedWhileActing((empty($this->prefix) ? '' : $this->prefix . '/') . $path);
+
     try {
       $pathWithPrefix = (empty($this->prefix) ? '' : $this->prefix . '/') . $path;
       if (!empty($pathWithPrefix)) {
@@ -275,6 +277,29 @@ class ConfigManager extends Core implements ConfigManagerInterface
    * @return void
    * 
    */
+  /**
+   * Throws an exception when acting as another user (see AuthProvider::startActAs()) and the path is not
+   * a personal setting of the acting user (`user/{idActingUser}/...`). Config holds e.g. role permissions,
+   * so it must not be changed e.g. by API calls made on behalf of a user.
+   *
+   * @param string $pathWithPrefix Full path of the config value, including the prefix.
+   *
+   * @throws \Hubleto\Framework\Exceptions\NotEnoughPermissionsException
+   *
+   * @return void
+   */
+  protected function throwIfWriteNotAllowedWhileActing(string $pathWithPrefix): void
+  {
+    $authProvider = $this->authProvider();
+
+    if (
+      $authProvider->isActingAs()
+      && !str_starts_with($pathWithPrefix, 'user/' . $authProvider->getUserId() . '/')
+    ) {
+      throw new \Hubleto\Framework\Exceptions\NotEnoughPermissionsException('Config can not be changed while acting as another user.');
+    }
+  }
+
   public function saveForUser(string $path, string $value): void
   {
     $this->save('user/' . $this->authProvider()->getUserId() . '/' . $path, $value);
@@ -290,6 +315,8 @@ class ConfigManager extends Core implements ConfigManagerInterface
    */
   public function delete($path): void
   {
+    $this->throwIfWriteNotAllowedWhileActing((empty($this->prefix) ? '' : $this->prefix . '/') . $path);
+
     try {
       $pathWithPrefix = (empty($this->prefix) ? '' : $this->prefix . '/') . $path;
       if (!empty($pathWithPrefix)) {

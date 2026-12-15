@@ -8,6 +8,7 @@ class User extends Model {
   const TOKEN_TYPE_USER_FORGOT_PASSWORD = 551155;
 
   public string $table = "users";
+  public bool $readonlyWhileUserActingIsActive = true;
 
   protected $hidden = [
     'password',

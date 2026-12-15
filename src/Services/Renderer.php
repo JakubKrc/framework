@@ -225,7 +225,11 @@ class Renderer extends Core implements RendererInterface
       $controllerObject = $this->getController($controllerClassName);
 
       // authenticate user, if any
-      $authProvider->auth();
+      // Only POST requests can sign in with login and password: credentials must never come from the query string
+      // (they would end up in access logs) and GET requests (e.g. links or API calls) must not create sessions.
+      if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+        $authProvider->auth();
+      }
 
       $this->logger()->info("User authenticated.");
 

@@ -24,6 +24,35 @@ class EloquentRecordManager extends \Illuminate\Database\Eloquent\Model implemen
   public bool $lookupDependsOnFormRecord = false;
 
   /**
+   * Returns the builder that refuses writes to models read-only while acting as another user
+   * (see Model::$readonlyWhileUserActingIsActive).
+   *
+   * @param \Illuminate\Database\Query\Builder $query
+   *
+   * @return Db\EloquentBuilder
+   */
+  public function newEloquentBuilder($query)
+  {
+    return new Db\EloquentBuilder($query);
+  }
+
+  /**
+   * Creates a new instance of the record manager, e.g. for records loaded from the database.
+   * The Hubleto model is passed to the new instance, so Db\EloquentBuilder can check it.
+   *
+   * @param array $attributes
+   * @param bool $exists
+   *
+   * @return static
+   */
+  public function newInstance($attributes = [], $exists = false)
+  {
+    $instance = parent::newInstance($attributes, $exists);
+    if (isset($this->model)) $instance->model = $this->model;
+    return $instance;
+  }
+
+  /**
    * Shortcut for the loader service.
    *
    * @return Loader

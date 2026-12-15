@@ -22,5 +22,8 @@ interface PermissionsManagerInterface
   public function check(string $permission): void;
   public function loadPermissions(): array;
   public function isAppPermittedForActiveUser(\Hubleto\Framework\Interfaces\AppInterface $app): bool;
+  public function isAdministrator(array $userRoles, int $userType): bool;
+  public function isActiveUserAdministrator(): bool;
+  public function throwIfNotAdministrator(): void;
 
 }

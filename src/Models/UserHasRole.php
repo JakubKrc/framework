@@ -5,6 +5,7 @@ namespace Hubleto\Framework\Models;
 class UserHasRole extends \Hubleto\Framework\Model {
 
   public string $table = "user_has_roles";
+  public bool $readonlyWhileUserActingIsActive = true;
   public string $recordManagerClass = RecordManagers\UserHasRole::class;
   public bool $isJunctionTable = FALSE;
 

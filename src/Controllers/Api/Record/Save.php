@@ -28,6 +28,7 @@ class Save extends \Hubleto\Framework\Controllers\ApiController {
       if (empty($modelClass)) throw new \Exception("Master model is not specified.");
 
       $model = $this->getModel($modelClass);
+      $this->model->throwIfModelAppNotPermitted();
 
       if ($idRecord > 0) {
         $originalRecord = $model->record->find($idRecord)->toArray();

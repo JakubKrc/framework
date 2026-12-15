@@ -22,6 +22,12 @@ class AuthProvider extends Core implements AuthProviderInterface
 
   public array $user = [];
 
+  /** User loaded by startActAs(), NULL when not acting as another user. */
+  protected ?array $actingUser = null;
+
+  /** Context given to startActAs(), e.g. 'api-key:12'. */
+  protected string $actAsContext = '';
+
   public function init(): void
   {
     $userLanguage = $this->getUserLanguage();
@@ -70,6 +76,7 @@ class AuthProvider extends Core implements AuthProviderInterface
    */
   public function updateUserInSession(array $user): void
   {
+    $this->throwIfActingAs();
     $this->sessionManager()->set('userProfile', $user);
   }
 
@@ -110,6 +117,8 @@ class AuthProvider extends Core implements AuthProviderInterface
    */
   public function signIn(array $user)
   {
+    $this->throwIfActingAs();
+
     // New session ID when the session turns from anonymous to authenticated => protection against session fixation.
     // It is done first, so the signed-in user is never stored under the ID that was known before signing in.
     // It is skipped if the user is already in the session: some providers (e.g. Keycloak) call signIn() on every
@@ -210,6 +219,7 @@ class AuthProvider extends Core implements AuthProviderInterface
    */
   public function getUser(): array
   {
+    if ($this->actingUser !== null) return $this->normalizeUserProfile($this->actingUser);
     return $this->getUserFromSession();
   }
 
@@ -239,8 +249,18 @@ class AuthProvider extends Core implements AuthProviderInterface
 
   public function getUserRoles(): array
   {
-    $user = $this->getUser();
+    return $this->getRolesOfUser($this->getUser());
+  }
 
+  /**
+   * Returns IDs of the roles of the given user profile.
+   *
+   * @param array $user User profile, as returned by normalizeUserProfile().
+   *
+   * @return array<int>
+   */
+  protected function getRolesOfUser(array $user): array
+  {
     $roles = [];
 
     foreach ($user['ROLES'] ?? [] as $tmpRole) {
@@ -259,6 +279,125 @@ class AuthProvider extends Core implements AuthProviderInterface
   public function getUserId(): int
   {
     return (int) ($this->getUser()['id'] ?? 0);
+  }
+
+  /**
+   * Starts acting as the given user for the rest of the current request. The user is not stored in the session.
+   * While acting, getUser(), getUserId(), getUserRoles() and all permission checks use this user,
+   * and the session can not be changed (see throwIfActingAs()).
+   * Allowed only in one of these contexts:
+   *   - PHP runs from CLI (crons, CLI commands): any active user;
+   *   - an administrator is signed in: any active user;
+   *   - a web request with no signed-in user (e.g. the Api app's api/call): only an active user that is NOT an administrator.
+   * Every start (and every refused start) is written to the log.
+   *
+   * @param int $idUser ID of the user to act as.
+   * @param string $context Why acting is started, e.g. 'api-key:12'. Written to the log and to audit logs.
+   *
+   * @throws \Hubleto\Framework\Exceptions\NotEnoughPermissionsException If the context does not allow acting as the user.
+   * @throws \Hubleto\Framework\Exceptions\GeneralException If acting is already active, or the user does not exist or is not active.
+   *
+   * @return void
+   */
+  public function startActAs(int $idUser, string $context = ''): void
+  {
+    if ($this->actingUser !== null) {
+      throw new \Hubleto\Framework\Exceptions\GeneralException('Acting as another user is already active.');
+    }
+
+    $isCli = php_sapi_name() === 'cli';
+    $isUserInSession = $this->isUserInSession();
+    $originalUser = $this->getUser();
+
+    $logContext = [
+      'originalUser' => $isCli ? 'cli' : ($isUserInSession ? (int) $originalUser['id'] : 'anonymous'),
+      'actAsUser' => $idUser,
+      'context' => $context,
+      'route' => $this->router()->getRoute(),
+      'ip' => $_SERVER['REMOTE_ADDR'] ?? '',
+    ];
+
+    try {
+      $targetUserRaw = $this->createUserModel()->loadUser($idUser);
+    } catch (\Throwable $e) {
+      $targetUserRaw = [];
+    }
+    $targetUser = $this->normalizeUserProfile(is_array($targetUserRaw) ? $targetUserRaw : []);
+
+    if ($idUser <= 0 || $targetUser['id'] !== $idUser || !$targetUser['is_active']) {
+      $this->logger()->warning('startActAs refused: user does not exist or is not active.', $logContext);
+      throw new \Hubleto\Framework\Exceptions\GeneralException('User to act as does not exist or is not active.');
+    }
+
+    $permissionsManager = $this->permissionsManager();
+    $isAdministratorSignedIn = $isUserInSession
+      && $permissionsManager->isAdministrator($this->getRolesOfUser($originalUser), (int) ($originalUser['type'] ?? 0));
+    $isTargetAdministrator = $permissionsManager->isAdministrator($this->getRolesOfUser($targetUser), (int) $targetUser['type']);
+
+    if (!$isCli && !$isAdministratorSignedIn && ($isUserInSession || $isTargetAdministrator)) {
+      $this->logger()->warning('startActAs refused: not allowed in this context.', $logContext);
+      throw new \Hubleto\Framework\Exceptions\NotEnoughPermissionsException('Not allowed to act as this user.');
+    }
+
+    $this->actingUser = $targetUserRaw;
+    $this->actAsContext = $context;
+
+    $this->logger()->info('startActAs', $logContext);
+  }
+
+  /**
+   * Stops acting as another user. getUser() returns the user from the session again.
+   * Does nothing if not acting.
+   *
+   * @return void
+   */
+  public function stopActAs(): void
+  {
+    if ($this->actingUser === null) return;
+
+    $this->logger()->info('stopActAs', [
+      'actAsUser' => (int) ($this->actingUser['id'] ?? 0),
+      'context' => $this->actAsContext,
+      'route' => $this->router()->getRoute(),
+    ]);
+
+    $this->actingUser = null;
+    $this->actAsContext = '';
+  }
+
+  /**
+   * Returns TRUE when acting as another user (between startActAs() and stopActAs()).
+   *
+   * @return bool
+   */
+  public function isActingAs(): bool
+  {
+    return $this->actingUser !== null;
+  }
+
+  /**
+   * Returns the context given to startActAs(), or an empty string when not acting.
+   *
+   * @return string
+   */
+  public function getActAsContext(): string
+  {
+    return $this->actAsContext;
+  }
+
+  /**
+   * Throws an exception when acting as another user. Used by methods that write the user into the session:
+   * the acting user must never be stored in the session of the signed-in user (if any).
+   *
+   * @throws \Hubleto\Framework\Exceptions\NotEnoughPermissionsException When acting as another user.
+   *
+   * @return void
+   */
+  protected function throwIfActingAs(): void
+  {
+    if ($this->actingUser !== null) {
+      throw new \Hubleto\Framework\Exceptions\NotEnoughPermissionsException('The session can not be changed while acting as another user.');
+    }
   }
 
   public function getUserEmail(): string
