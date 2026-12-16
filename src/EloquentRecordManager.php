@@ -1019,8 +1019,8 @@ class EloquentRecordManager extends \Illuminate\Database\Eloquent\Model implemen
     }
 
     if (
-      ($id < 0 && !$permissions[0]) // cannot create
-      || ($id >= 0 && !$permissions[2]) // cannot update
+      ($id <= 0 && !$permissions[0]) // cannot create
+      || ($id > 0 && !$permissions[2]) // cannot update
     ) {
       throw new \Hubleto\Framework\Exceptions\NotEnoughPermissionsException($this->translate("Cannot save. Not enough permissions."));
     }
