@@ -243,7 +243,7 @@ class App extends Core implements Interfaces\AppInterface
   /**
    * [Description for validateManifest]
    *
-   * @return [type]
+   * @return void
    * 
    */
   public function validateManifest()

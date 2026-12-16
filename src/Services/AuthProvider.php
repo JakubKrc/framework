@@ -28,6 +28,9 @@ class AuthProvider extends Core implements AuthProviderInterface
   /** Context given to startActAs(), e.g. 'api-key:12'. */
   protected string $actAsContext = '';
 
+  /** Attributes that startActAs() can not override, because they decide whether acting is allowed. */
+  public const ACT_AS_PROTECTED_ATTRIBUTES = ['id', 'is_active', 'type', 'ROLES'];
+
   public function init(): void
   {
     $userLanguage = $this->getUserLanguage();
@@ -247,28 +250,17 @@ class AuthProvider extends Core implements AuthProviderInterface
     return $user['type'] ?? 0;
   }
 
-  public function getUserRoles(): array
-  {
-    return $this->getRolesOfUser($this->getUser());
-  }
-
   /**
-   * Returns IDs of the roles of the given user profile.
-   *
-   * @param array $user User profile, as returned by normalizeUserProfile().
+   * Returns IDs of the roles of the user (the user acted as, if acting is active).
    *
    * @return array<int>
    */
-  protected function getRolesOfUser(array $user): array
+  public function getUserRoles(): array
   {
-    $roles = [];
-
-    foreach ($user['ROLES'] ?? [] as $tmpRole) {
-      if (is_array($tmpRole)) $roles[] = (int) $tmpRole['id'];
-      else $roles[] = (int) $tmpRole;
-    }
-
-    return $roles;
+    return array_map(
+      fn($role) => (int) (is_array($role) ? ($role['id'] ?? 0) : $role),
+      (array) ($this->getUser()['ROLES'] ?? [])
+    );
   }
 
   public function userHasRole(int $idRole): bool
@@ -293,16 +285,24 @@ class AuthProvider extends Core implements AuthProviderInterface
    *
    * @param int $idUser ID of the user to act as.
    * @param string $context Why acting is started, e.g. 'api-key:12'. Written to the log and to audit logs.
+   * @param array $userOverrides Attributes of the loaded user replaced for the time of acting, e.g. the active company.
+   *   The caller is responsible for validating them. ACT_AS_PROTECTED_ATTRIBUTES can not be overridden.
    *
    * @throws \Hubleto\Framework\Exceptions\NotEnoughPermissionsException If the context does not allow acting as the user.
-   * @throws \Hubleto\Framework\Exceptions\GeneralException If acting is already active, or the user does not exist or is not active.
+   * @throws \Hubleto\Framework\Exceptions\GeneralException If acting is already active, the user does not exist or is not active,
+   *   or a protected attribute is overridden.
    *
    * @return void
    */
-  public function startActAs(int $idUser, string $context = ''): void
+  public function startActAs(int $idUser, string $context = '', array $userOverrides = []): void
   {
     if ($this->actingUser !== null) {
       throw new \Hubleto\Framework\Exceptions\GeneralException('Acting as another user is already active.');
+    }
+
+    $protectedOverrides = array_intersect(array_keys($userOverrides), self::ACT_AS_PROTECTED_ATTRIBUTES);
+    if (count($protectedOverrides) > 0) {
+      throw new \Hubleto\Framework\Exceptions\GeneralException('Can not override these attributes of the acting user: ' . implode(', ', $protectedOverrides) . '.');
     }
 
     $isCli = php_sapi_name() === 'cli';
@@ -313,6 +313,7 @@ class AuthProvider extends Core implements AuthProviderInterface
       'originalUser' => $isCli ? 'cli' : ($isUserInSession ? (int) $originalUser['id'] : 'anonymous'),
       'actAsUser' => $idUser,
       'context' => $context,
+      'overrides' => array_keys($userOverrides),
       'route' => $this->router()->getRoute(),
       'ip' => $_SERVER['REMOTE_ADDR'] ?? '',
     ];
@@ -321,6 +322,9 @@ class AuthProvider extends Core implements AuthProviderInterface
       $targetUserRaw = $this->createUserModel()->loadUser($idUser);
     } catch (\Throwable $e) {
       $targetUserRaw = [];
+    }
+    if (is_array($targetUserRaw) && count($targetUserRaw) > 0) {
+      $targetUserRaw = array_merge($targetUserRaw, $userOverrides);
     }
     $targetUser = $this->normalizeUserProfile(is_array($targetUserRaw) ? $targetUserRaw : []);
 
@@ -331,8 +335,8 @@ class AuthProvider extends Core implements AuthProviderInterface
 
     $permissionsManager = $this->permissionsManager();
     $isAdministratorSignedIn = $isUserInSession
-      && $permissionsManager->isAdministrator($this->getRolesOfUser($originalUser), (int) ($originalUser['type'] ?? 0));
-    $isTargetAdministrator = $permissionsManager->isAdministrator($this->getRolesOfUser($targetUser), (int) $targetUser['type']);
+      && $permissionsManager->isAdministrator((array) ($originalUser['ROLES'] ?? []), (int) ($originalUser['type'] ?? 0));
+    $isTargetAdministrator = $permissionsManager->isAdministrator((array) ($targetUser['ROLES'] ?? []), (int) $targetUser['type']);
 
     if (!$isCli && !$isAdministratorSignedIn && ($isUserInSession || $isTargetAdministrator)) {
       $this->logger()->warning('startActAs refused: not allowed in this context.', $logContext);

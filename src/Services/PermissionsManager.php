@@ -198,13 +198,16 @@ class PermissionsManager extends Core implements PermissionsManagerInterface
    * Returns TRUE if a user with the given roles and type is an administrator:
    * the user type is one of the administrator types or one of the roles is an administrator role.
    *
-   * @param array<int> $userRoles IDs of the roles of the user.
+   * @param array $userRoles Roles of the user: IDs of the roles, or role records (arrays with `id`),
+   *   e.g. ROLES of a user profile.
    * @param int $userType Type of the user.
    *
    * @return bool
    */
   public function isAdministrator(array $userRoles, int $userType): bool
   {
+    $userRoles = array_map(fn($role) => (int) (is_array($role) ? ($role['id'] ?? 0) : $role), $userRoles);
+
     return
       in_array($userType, $this->administratorTypes)
       || count(array_intersect($this->administratorRoles, $userRoles)) > 0

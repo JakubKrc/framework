@@ -29,7 +29,7 @@ interface AuthProviderInterface {
   public function getUserLanguage(): string;
   public function authenticateRememberedUser(): bool;
   public function initiateRememberMe(): void;
-  public function startActAs(int $idUser, string $context = ''): void;
+  public function startActAs(int $idUser, string $context = '', array $userOverrides = []): void;
   public function stopActAs(): void;
   public function isActingAs(): bool;
   public function getActAsContext(): string;
