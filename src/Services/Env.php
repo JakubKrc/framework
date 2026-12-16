@@ -68,5 +68,16 @@ class Env extends Core implements EnvInterface
     }
   }
 
+  /**
+   * Returns TRUE if the current request came over HTTPS (`$_SERVER['HTTPS']` or port 443).
+   * Headers set by proxies (e.g. X-Forwarded-Proto) are not trusted, because any client can send them.
+   *
+   * @return bool
+   */
+  public function isHttps(): bool
+  {
+    $https = strtolower((string) ($_SERVER['HTTPS'] ?? ''));
+    return ($https !== '' && $https !== 'off') || (string) ($_SERVER['SERVER_PORT'] ?? '') === '443';
+  }
 
 }
