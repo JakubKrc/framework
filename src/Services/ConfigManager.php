@@ -10,6 +10,14 @@ use Hubleto\Framework\Core;
  */
 class ConfigManager extends Core implements ConfigManagerInterface
 {
+  /**
+   * Paths (without the prefix) which may be written also while acting as another user (see throwIfWriteNotAllowedWhileActing()).
+   * Only technical data with no effect on permissions or settings belongs here.
+   */
+  public const WRITABLE_WHILE_ACTING = [
+    \Hubleto\Framework\Model::CONFIG_PATH_INVALIDATED_AT, // time of the invalidation of the lookup cache, saved on each create, update and delete (see Model::invalidateLookupCache())
+  ];
+
   protected array $configData = [];
   protected array $configDataFull = [];
   private string $prefix = '';
@@ -278,8 +286,8 @@ class ConfigManager extends Core implements ConfigManagerInterface
    * 
    */
   /**
-   * Throws an exception when acting as another user (see AuthProvider::startActAs()) and the path is not
-   * a personal setting of the acting user (`user/{idActingUser}/...`). Config holds e.g. role permissions,
+   * Throws an exception when acting as another user (see AuthProvider::startActAs()) and the path is neither
+   * a personal setting of the acting user (`user/{idActingUser}/...`) nor in WRITABLE_WHILE_ACTING. Config holds e.g. role permissions,
    * so it must not be changed e.g. by API calls made on behalf of a user.
    *
    * @param string $pathWithPrefix Full path of the config value, including the prefix.
@@ -292,10 +300,14 @@ class ConfigManager extends Core implements ConfigManagerInterface
   {
     $authProvider = $this->authProvider();
 
-    if (
-      $authProvider->isActingAs()
-      && !str_starts_with($pathWithPrefix, 'user/' . $authProvider->getUserId() . '/')
-    ) {
+    if (!$authProvider->isActingAs()) return;
+
+    $prefix = empty($this->prefix) ? '' : $this->prefix . '/';
+    foreach (self::WRITABLE_WHILE_ACTING as $writablePath) {
+      if (str_starts_with($pathWithPrefix, $prefix . $writablePath)) return;
+    }
+
+    if (!str_starts_with($pathWithPrefix, 'user/' . $authProvider->getUserId() . '/')) {
       throw new \Hubleto\Framework\Exceptions\NotEnoughPermissionsException('Config can not be changed while acting as another user.');
     }
   }
