@@ -285,7 +285,13 @@ class App extends Core implements Interfaces\AppInterface
    */
   public function init(): void
   {
-    $this->manifest['nameTranslated'] = $this->translate($this->manifest['name'], [], 'manifest');
+    // An installation can rename the app with the config "name", e.g. in appsToInstall of the init config.
+    $nameFromConfig = $this->configAsString('name');
+    if ($nameFromConfig !== '') {
+      $this->manifest['nameTranslated'] = $nameFromConfig;
+    } else {
+      $this->manifest['nameTranslated'] = $this->translate($this->manifest['name'], [], 'manifest');
+    }
     $this->manifest['highlightTranslated'] = $this->translate($this->manifest['highlight'], [], 'manifest');
 
     $this->renderer()->addNamespace($this->srcFolder . '/Views', $this->viewNamespace);
